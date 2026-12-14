@@ -57,40 +57,6 @@ function detectCertificateStatus(
 
   return "NOT_VERIFIED";
 }
-  async function extractCoursePage(
-  url: string,
-  apiKey: string
-): Promise<string> {
-  try {
-    const response = await fetch(
-      "https://api.tavily.com/extract",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          urls: [url],
-          extract_depth: "advanced",
-          format: "markdown",
-        }),
-      }
-    );
-
-    if (!response.ok) {
-      console.error("Course extraction failed:", response.status);
-      return "";
-    }
-
-    const data = await response.json();
-
-    return data.results?.[0]?.raw_content || "";
-  } catch (error) {
-    console.error("Course extraction error:", error);
-    return "";
-  }
-}
 const EXCLUDED_KEYWORDS = [
   "best courses",
   "top courses",
@@ -224,11 +190,15 @@ export async function POST(request: Request) {
         },
         body: JSON.stringify({
           query: searchQuery,
-          search_depth: "advanced",
+          search_depth: "basic",
           max_results: 20,
           include_answer: false,
           include_raw_content: true,
         }),
+        signal: AbortSignal.any([
+          request.signal,
+          AbortSignal.timeout(15_000),
+        ]),
       }
     );
 
@@ -296,24 +266,13 @@ const filteredResults = (data.results || [])
       })
       .slice(0, 5);
 
-const enrichedCourses = await Promise.all(
-  filteredResults.map(async (result: TavilyResult, index: number) => {
+    const enrichedCourses = filteredResults.map(
+      (result: TavilyResult, index: number) => {
         const url = new URL(result.url!);
         const provider = url.hostname
           .replace(/^www\./, "");
-      const extractedContent = await extractCoursePage(
-  result.url!,
-  apiKey
-);
-
-const pageContent = extractedContent || result.content || "";
-
-const certificateStatus =
-  detectCertificateStatus(pageContent);
-
-        console.log("Course:", result.title);
-        console.log("Extracted content length:", pageContent.length);
-        console.log("Certificate status:", certificateStatus);
+        const pageContent = result.raw_content || result.content || "";
+        const certificateStatus = detectCertificateStatus(pageContent);
 
         return {
           id: String(index + 1),
@@ -323,28 +282,28 @@ const certificateStatus =
             result.content || "Explore this learning course.",
           provider,
           type: "Course",
-         certificateStatus,
-
-certificateInfo:
-  certificateStatus === "FREE_CERTIFICATE"
-    ? "The page mentions a free certificate. Please confirm the conditions with the provider."
-    : certificateStatus === "PAID_CERTIFICATE"
-    ? "The page mentions a paid certificate. Check the provider for the exact fee."
-    : certificateStatus === "NO_CERTIFICATE"
-    ? "The page indicates that a certificate is not available."
-    : "Certificate availability and cost have not yet been verified.",
+          certificateStatus,
+          certificateInfo:
+            certificateStatus === "FREE_CERTIFICATE"
+              ? "The page mentions a free certificate. Please confirm the conditions with the provider."
+              : certificateStatus === "PAID_CERTIFICATE"
+                ? "The page mentions a paid certificate. Check the provider for the exact fee."
+                : certificateStatus === "NO_CERTIFICATE"
+                  ? "The page indicates that a certificate is not available."
+                  : "Certificate availability and cost have not yet been verified.",
         };
-      }));
+      }
+    );
 
     // 6. Return results
     return NextResponse.json({
-  message:
-    enrichedCourses.length > 0
-      ? "Courses discovered successfully!"
-      : "No suitable courses found. Try another search.",
-  query: query.trim(),
-  courses: enrichedCourses,
-});
+      message:
+        enrichedCourses.length > 0
+          ? "Courses discovered successfully!"
+          : "No suitable courses found. Try another search.",
+      query: query.trim(),
+      courses: enrichedCourses,
+    });
   } catch (error) {
     console.error("Course search error:", error);
 

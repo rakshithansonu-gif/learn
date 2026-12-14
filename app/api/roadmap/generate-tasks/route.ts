@@ -118,7 +118,7 @@ for (let attempt = 1; attempt <= 3; attempt++) {
     console.log(`Gemini attempt ${attempt} failed. Retrying...`);
 
     await new Promise((resolve) =>
-      setTimeout(resolve, attempt * 2000)
+      setTimeout(resolve, attempt * 500)
     );
   }
 }

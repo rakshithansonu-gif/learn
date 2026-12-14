@@ -122,19 +122,25 @@ export async function POST(
     // 2. Fetch roadmap and its daily tasks
     const { roadmapId } = await params;
 
-    const roadmap = await prisma.learningRoadmap.findFirst({
-      where: {
-        id: roadmapId,
-        userId: decoded.userId,
-      },
-      include: {
-        tasks: {
-          orderBy: {
-            dayNumber: "asc",
+    const [roadmap, existingResources] = await Promise.all([
+      prisma.learningRoadmap.findFirst({
+        where: {
+          id: roadmapId,
+          userId: decoded.userId,
+        },
+        include: {
+          tasks: {
+            orderBy: {
+              dayNumber: "asc",
+            },
           },
         },
-      },
-    });
+      }),
+      prisma.learningResource.findMany({
+        where: { roadmapId },
+        select: { url: true },
+      }),
+    ]);
 
     if (!roadmap) {
       return NextResponse.json(
@@ -160,13 +166,7 @@ export async function POST(
       );
     }
 
-    // 4. Fetch existing resources to avoid duplicates
-    const existingResources =
-      await prisma.learningResource.findMany({
-        where: { roadmapId },
-        select: { url: true },
-      });
-
+    // 4. Track existing resources to avoid duplicates
     const existingUrls = new Set(
       existingResources.map((resource) => resource.url)
     );
@@ -235,6 +235,7 @@ export async function POST(
               max_results: 2,
               include_answer: false,
             }),
+            signal: AbortSignal.timeout(15_000),
           }
         );
 
@@ -268,13 +269,13 @@ export async function POST(
       }
     };
 
-    // 6. Process searches in batches of five
-    for (let i = 0; i < tasks.length; i += 5) {
-      const batch = tasks.slice(i, i + 5);
+    // 6. Process searches in larger concurrent batches
+    for (let i = 0; i < tasks.length; i += 10) {
+      const batch = tasks.slice(i, i + 10);
 
       const batchResults = await Promise.all(
-        batch.map((task) =>
-          searchTask(task, tasks.indexOf(task))
+        batch.map((task, batchIndex) =>
+          searchTask(task, i + batchIndex)
         )
       );
 

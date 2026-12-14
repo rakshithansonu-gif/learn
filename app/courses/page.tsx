@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type Course = {
   id: string;
@@ -147,10 +147,11 @@ export default function CoursesPage() {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [courses, setCourses] = useState<Course[]>(FEATURED_COURSES);
-  const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [certFilter, setCertFilter] = useState<"ALL" | "CERT_ONLY">("ALL");
+  const [savingCourseId, setSavingCourseId] = useState<string | null>(null);
+  const searchControllerRef = useRef<AbortController | null>(null);
 
   const popularTopics = [
     "Python",
@@ -162,21 +163,37 @@ export default function CoursesPage() {
     "Cloud Computing",
   ];
 
+  useEffect(
+    () => () => {
+      searchControllerRef.current?.abort();
+      searchControllerRef.current = null;
+    },
+    []
+  );
+
   async function searchCourses(searchTerm = query) {
-    if (!searchTerm.trim()) {
+    const normalizedQuery = searchTerm.trim();
+    searchControllerRef.current?.abort();
+
+    if (!normalizedQuery) {
+      searchControllerRef.current = null;
       setCourses(FEATURED_COURSES);
+      setMessage("");
+      setLoading(false);
       return;
     }
 
+    const controller = new AbortController();
+    searchControllerRef.current = controller;
     setLoading(true);
     setMessage("");
-    setSelectedCourse(null);
 
     try {
       const response = await fetch("/api/courses/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: searchTerm.trim() }),
+        body: JSON.stringify({ query: normalizedQuery }),
+        signal: controller.signal,
       });
 
       const data = await response.json();
@@ -191,16 +208,24 @@ export default function CoursesPage() {
         setCourses(FEATURED_COURSES);
       }
     } catch (error) {
+      if (controller.signal.aborted) {
+        return;
+      }
+
       setMessage(error instanceof Error ? error.message : "Something went wrong.");
       setCourses(FEATURED_COURSES);
     } finally {
-      setLoading(false);
+      if (searchControllerRef.current === controller) {
+        searchControllerRef.current = null;
+        setLoading(false);
+      }
     }
   }
 
   async function handleEnroll(course: Course) {
-    setSelectedCourse(course);
-    setLoading(true);
+    if (savingCourseId) return;
+
+    setSavingCourseId(course.id);
     setMessage("");
 
     try {
@@ -224,14 +249,11 @@ export default function CoursesPage() {
 
       // Store in session and offer to generate roadmap
       sessionStorage.setItem("selectedCourse", JSON.stringify(course));
-      setMessage(`Added "${course.title}" to My Courses.`);
-      setTimeout(() => {
-        router.push("/roadmap");
-      }, 1000);
+      router.push("/roadmap");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Unable to save course.");
     } finally {
-      setLoading(false);
+      setSavingCourseId(null);
     }
   }
 
@@ -452,9 +474,10 @@ export default function CoursesPage() {
                     <button
                       type="button"
                       onClick={() => handleEnroll(c)}
+                      disabled={savingCourseId !== null}
                       className="rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 px-4 py-2 text-xs font-bold text-white shadow-md shadow-indigo-500/20 hover:brightness-110 active:scale-95"
                     >
-                      + Save &amp; Quest Roadmap
+                      {savingCourseId === c.id ? "Saving..." : "+ Save & Quest Roadmap"}
                     </button>
                   </div>
                 </div>
